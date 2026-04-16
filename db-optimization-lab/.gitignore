@@ -1,0 +1,35 @@
+# Archivo de progreso personal — no se sube al repositorio público
+PROGRESS.md
+
+# Notas locales
+notes.md
+TODO.md
+*.local.md
+
+# Resultados de benchmark (se regeneran con benchmark.py)
+analysis/02_results_summary.md
+
+# Entornos de Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.pyo
+
+# Archivos de conexión con credenciales
+.env
+*.env
+pgpass.local
+
+# Exports de la DB (pueden tener datos sensibles)
+*.dump
+*.sql.gz
+*.backup
+
+# Editores
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
