@@ -13,7 +13,7 @@ con ~4.35 millones de filas distribuidas en 6 tablas.
 |---|---|
 | Mejora promedio | _ej. 94%_ |
 | Query con mayor mejora | _ej. Q1: de 4.2s a 210ms (-95%)_ |
-| Índices creados | 8 |
+| Índices creados | 8 (`02_create_indexes.sql`) |
 | Técnicas aplicadas | EXPLAIN ANALYZE, B-Tree, GIN, índices parciales, JOIN refactor, CTE, DISTINCT ON |
 
 ---
@@ -53,9 +53,9 @@ Limit  (cost=18432.50..18432.75 rows=100 width=54) (actual time=4215.223..4215.2
 |---|---|---|
 | B-Tree estándar | Igualdad, rangos, ORDER BY | `WHERE created_at >= '2024-01-01'` |
 | B-Tree compuesto | Múltiples columnas en WHERE | `WHERE customer_id = X AND status = 'delivered'` |
-| Parcial | Solo un subconjunto se consulta | `WHERE status IN ('pending', 'processing')` |
+| Parcial | Solo un subconjunto se consulta | `WHERE status IN ('delivered', 'shipped')` |
 | GIN + pg_trgm | LIKE `'%texto%'` | `WHERE name LIKE '%Premium%'` |
-| Covering (INCLUDE) | Evitar heap read del todo | `INCLUDE (is_verified, created_at)` |
+| Covering (INCLUDE) | Evitar heap read del todo | `INCLUDE (is_verified)` |
 
 ### Regla práctica: ¿Cuándo NO crear un índice?
 
@@ -98,8 +98,14 @@ WHERE ot.foreign_id IS NULL
 -- ❌ ANTES: WindowAgg + Sort sobre toda la tabla
 SELECT * FROM (SELECT *, RANK() OVER (PARTITION BY x ORDER BY y DESC) rk FROM t) sub WHERE rk = 1
 
--- ✅ DESPUÉS: PostgreSQL-native, puede usar índice compuesto
-SELECT DISTINCT ON (x) * FROM t ORDER BY x, y DESC
+-- ✅ DESPUÉS: PostgreSQL-native, puede usar índice compuesto.
+-- DISTINCT ON elige una fila por grupo; el SELECT externo recupera el top N global.
+SELECT *
+FROM (
+    SELECT DISTINCT ON (x) * FROM t ORDER BY x, y DESC, id
+) best_per_group
+ORDER BY y DESC, id
+LIMIT 200
 ```
 
 ---

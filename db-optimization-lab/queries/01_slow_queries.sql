@@ -12,7 +12,7 @@ SELECT
 FROM customers c
 WHERE c.country = 'AR'
   AND c.is_active = TRUE
-ORDER BY lifetime_value DESC
+ORDER BY lifetime_value DESC, c.customer_id
 LIMIT 100;
 
 
@@ -27,7 +27,7 @@ FROM products p
 JOIN categories c ON c.category_id = p.category_id
 WHERE p.name LIKE '%Premium%'
    OR p.description LIKE '%highly%'
-ORDER BY p.price DESC;
+ORDER BY p.price DESC, p.product_id;
 
 
 -- Q3: orders escaneada tres veces — una subconsulta por cada métrica
@@ -46,7 +46,7 @@ FROM (
     GROUP BY c.customer_id, c.full_name
 ) sub_total
 JOIN (
-    SELECT customer_id, AVG(total_amount) AS avg_order_value
+    SELECT customer_id, ROUND(AVG(total_amount)::NUMERIC, 2) AS avg_order_value
     FROM orders
     WHERE status = 'delivered'
     GROUP BY customer_id
@@ -57,7 +57,7 @@ JOIN (
     WHERE status = 'delivered'
     GROUP BY customer_id
 ) sub_last ON sub_last.customer_id = sub_total.customer_id
-ORDER BY sub_total.total_orders DESC
+ORDER BY sub_total.total_orders DESC, sub_total.customer_id
 LIMIT 50;
 
 
@@ -77,7 +77,7 @@ WHERE p.product_id NOT IN (
 )
   AND p.is_active = TRUE
   AND p.stock > 0
-ORDER BY p.stock DESC;
+ORDER BY p.stock DESC, p.product_id;
 
 
 -- Q5: subquery en IN + agregación sobre reviews sin índice
@@ -96,13 +96,20 @@ WHERE p.category_id IN (
 )
 GROUP BY p.product_id, p.name, p.price
 HAVING COUNT(r.review_id) > 5
-ORDER BY avg_rating DESC, review_count DESC
+ORDER BY avg_rating DESC, review_count DESC, p.product_id
 LIMIT 20;
 
 
 -- Q6: RANK() window function — sort sobre ~900k filas, puede caer a disco
+-- Desempate estable: total_amount DESC, order_id. El SELECT externo omite rank_by_value
+-- para que el resultado coincida con la versión DISTINCT ON.
 EXPLAIN (ANALYZE, BUFFERS, FORMAT TEXT)
-SELECT *
+SELECT
+    order_id,
+    customer_id,
+    total_amount,
+    status,
+    created_at
 FROM (
     SELECT
         o.order_id,
@@ -110,10 +117,13 @@ FROM (
         o.total_amount,
         o.status,
         o.created_at,
-        RANK() OVER (PARTITION BY o.customer_id ORDER BY o.total_amount DESC) AS rank_by_value
+        RANK() OVER (
+            PARTITION BY o.customer_id
+            ORDER BY o.total_amount DESC, o.order_id
+        ) AS rank_by_value
     FROM orders o
     WHERE o.status IN ('delivered', 'shipped')
 ) ranked
 WHERE rank_by_value = 1
-ORDER BY total_amount DESC
+ORDER BY total_amount DESC, order_id
 LIMIT 200;

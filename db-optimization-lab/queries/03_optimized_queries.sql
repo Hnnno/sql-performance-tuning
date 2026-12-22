@@ -17,7 +17,7 @@ LEFT JOIN (
 ) agg ON agg.customer_id = c.customer_id
 WHERE c.country = 'AR'
   AND c.is_active = TRUE
-ORDER BY lifetime_value DESC NULLS LAST
+ORDER BY lifetime_value DESC, c.customer_id
 LIMIT 100;
 
 
@@ -32,7 +32,7 @@ FROM products p
 JOIN categories c ON c.category_id = p.category_id
 WHERE p.name LIKE '%Premium%'
    OR p.description LIKE '%highly%'
-ORDER BY p.price DESC;
+ORDER BY p.price DESC, p.product_id;
 
 
 -- Q3: CTE con una sola pasada sobre orders
@@ -41,7 +41,7 @@ WITH delivered AS (
     SELECT
         customer_id,
         COUNT(*)          AS total_orders,
-        AVG(total_amount) AS avg_order_value,
+        ROUND(AVG(total_amount)::NUMERIC, 2) AS avg_order_value,
         MAX(created_at)   AS last_order_date
     FROM orders
     WHERE status = 'delivered'
@@ -51,11 +51,11 @@ SELECT
     c.customer_id,
     c.full_name,
     d.total_orders,
-    ROUND(d.avg_order_value::NUMERIC, 2) AS avg_order_value,
+    d.avg_order_value,
     d.last_order_date
 FROM customers c
 JOIN delivered d ON d.customer_id = c.customer_id
-ORDER BY d.total_orders DESC
+ORDER BY d.total_orders DESC, c.customer_id
 LIMIT 50;
 
 
@@ -76,7 +76,7 @@ LEFT JOIN (
 WHERE recent.product_id IS NULL
   AND p.is_active = TRUE
   AND p.stock > 0
-ORDER BY p.stock DESC;
+ORDER BY p.stock DESC, p.product_id;
 
 
 -- Q5: JOIN directo a categories en lugar de subquery en IN
@@ -94,19 +94,31 @@ LEFT JOIN reviews r  ON r.product_id = p.product_id
 WHERE cat.name LIKE 'Electronics%'
 GROUP BY p.product_id, p.name, p.price
 HAVING COUNT(r.review_id) > 5
-ORDER BY avg_rating DESC, review_count DESC
+ORDER BY avg_rating DESC, review_count DESC, p.product_id
 LIMIT 20;
 
 
--- Q6: DISTINCT ON en lugar de RANK() — puede usar el índice parcial directamente
+-- Q6: DISTINCT ON en lugar de RANK() — un pedido máximo por cliente, luego top 200
+-- El DISTINCT ON elige el pedido de mayor total_amount (desempate order_id) por cliente.
+-- El SELECT externo ordena por total_amount DESC, order_id y aplica LIMIT 200,
+-- igual que la Q6 lenta.
 EXPLAIN (ANALYZE, BUFFERS, FORMAT TEXT)
-SELECT DISTINCT ON (customer_id)
+SELECT
     order_id,
     customer_id,
     total_amount,
     status,
     created_at
-FROM orders
-WHERE status IN ('delivered', 'shipped')
-ORDER BY customer_id, total_amount DESC
+FROM (
+    SELECT DISTINCT ON (customer_id)
+        order_id,
+        customer_id,
+        total_amount,
+        status,
+        created_at
+    FROM orders
+    WHERE status IN ('delivered', 'shipped')
+    ORDER BY customer_id, total_amount DESC, order_id
+) max_per_customer
+ORDER BY total_amount DESC, order_id
 LIMIT 200;
