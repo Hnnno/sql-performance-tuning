@@ -123,7 +123,10 @@ SELECT
     shipped_at,
     CASE
         WHEN status = 'delivered'
-            THEN shipped_at + ((1 + random() * 6) * INTERVAL '1 day')
+            THEN LEAST(
+                NOW(),
+                shipped_at + ((1 + random() * 6) * INTERVAL '1 day')
+            )
         ELSE NULL
     END AS delivered_at
 FROM (
@@ -133,7 +136,10 @@ FROM (
         created_at,
         CASE
             WHEN status IN ('shipped', 'delivered')
-                THEN created_at + ((1 + random() * 4) * INTERVAL '1 day')
+                THEN LEAST(
+                    NOW(),
+                    created_at + ((1 + random() * 4) * INTERVAL '1 day')
+                )
             ELSE NULL
         END AS shipped_at
     FROM (

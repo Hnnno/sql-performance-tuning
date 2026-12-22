@@ -94,7 +94,11 @@ python scripts/benchmark.py --runs 5 --manage-indexes --explain
 
 El script descarta una corrida de warmup, registra los índices de `pg_indexes` en el
 reporte y verifica que cada par lento/optimizado devuelva el mismo resultado.
-Sin `--manage-indexes` mide el estado actual de la base y alterna el orden de ejecución.
+Sin `--manage-indexes` mide el estado actual de la base y usa `--order` (`alternate`
+por defecto). Con `--manage-indexes` mide en dos fases: por defecto primero las
+lentas sin índices y después las optimizadas con índices. `--order fast-first`
+invierte esas fases. Si la corrida se interrumpe después de borrar los índices,
+el script intenta restaurarlos.
 
 Genera un reporte en `analysis/02_results_summary.md` con los tiempos medianos
 y el porcentaje de mejora por par de queries.

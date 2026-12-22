@@ -243,6 +243,20 @@ def execution_order(order: str, run_index: int) -> tuple[str, str]:
     return ("fast", "slow")
 
 
+def reported_execution_order(order: str, manage_indexes: bool) -> str:
+    """Orden real usado en la medición.
+
+    Con `--manage-indexes` las fases van separadas: no se puede alternar
+    lenta/optimizada sobre el mismo estado de índices. `alternate` se trata
+    como `slow-first`.
+    """
+    if not manage_indexes:
+        return order
+    if order == "fast-first":
+        return "fast-first"
+    return "slow-first"
+
+
 def summarize_times(times: list[float]) -> dict[str, float]:
     return {
         "min": round(min(times), 1),
@@ -365,7 +379,8 @@ def generate_markdown_report(
     lines = [
         "# Resultados de Benchmark",
         f"\n**Fecha:** {now}  |  **Runs por query:** {runs}  |  **Warmup descartado:** {warmup}",
-        f"\n**Orden de ejecución:** {order}  |  **Índices controlados (`--manage-indexes`):** "
+        f"\n**Orden de ejecución:** {reported_execution_order(order, manage_indexes)}  |  "
+        f"**Índices controlados (`--manage-indexes`):** "
         f"{'sí' if manage_indexes else 'no'}",
         "\n## Índices presentes (`pg_indexes`)\n",
     ]
@@ -463,69 +478,87 @@ def run_benchmarks(
     indexes_before: list[dict[str, str]] = []
     indexes_after: list[dict[str, str]] | None = None
 
+    indexes_need_restore = False
+    phase_order = reported_execution_order(order, manage_indexes)
     try:
         conn = connect()
         if manage_indexes:
-            print("Eliminando índices de laboratorio para medir el baseline...")
-            drop_lab_indexes(conn)
+            if phase_order == "fast-first":
+                print("Aplicando queries/02_create_indexes.sql antes de medir...")
+                apply_lab_indexes(conn)
+            else:
+                print("Eliminando índices de laboratorio para medir el baseline...")
+                drop_lab_indexes(conn)
+                indexes_need_restore = True
         indexes_before = list_indexes(conn)
         print(f"Índices registrados: {len(indexes_before)}")
 
         measured_slow: dict[str, dict[str, Any]] = {}
+        measured_fast: dict[str, dict[str, Any]] = {}
         if manage_indexes:
-            for pair in pairs:
-                print(f"  Midiendo {pair['slow_label']} (sin índices)...")
-                for _ in range(warmup):
-                    fetch_all(conn, pair["slow_sql"])
-                times: list[float] = []
-                rows: list[tuple[Any, ...]] = []
-                for _ in range(runs):
-                    started = time.perf_counter()
-                    rows = fetch_all(conn, pair["slow_sql"])
-                    times.append((time.perf_counter() - started) * 1000)
-                measured_slow[pair["id"]] = {
-                    "stats": summarize_times(times),
-                    "rows": rows,
-                    "explain": explain_buffers(conn, pair["slow_sql"]) if capture_explain else None,
-                }
-                print(f"     → median: {measured_slow[pair['id']]['stats']['median']} ms")
+            def measure_phase(kind: str, sql_key: str, label_key: str, indexed: bool) -> None:
+                state = "con índices" if indexed else "sin índices"
+                for pair in pairs:
+                    print(f"  Midiendo {pair[label_key]} ({state})...")
+                    sql = pair[sql_key]
+                    for _ in range(warmup):
+                        fetch_all(conn, sql)
+                    times: list[float] = []
+                    rows: list[tuple[Any, ...]] = []
+                    for _ in range(runs):
+                        started = time.perf_counter()
+                        rows = fetch_all(conn, sql)
+                        times.append((time.perf_counter() - started) * 1000)
+                    payload = {
+                        "stats": summarize_times(times),
+                        "rows": rows,
+                        "explain": explain_buffers(conn, sql) if capture_explain else None,
+                    }
+                    if kind == "slow":
+                        measured_slow[pair["id"]] = payload
+                    else:
+                        measured_fast[pair["id"]] = payload
+                    print(f"     → median: {payload['stats']['median']} ms")
 
-            print("Aplicando queries/02_create_indexes.sql...")
-            apply_lab_indexes(conn)
-            indexes_after = list_indexes(conn)
-            print(f"Índices registrados tras CREATE INDEX: {len(indexes_after)}")
+            if phase_order == "fast-first":
+                measure_phase("fast", "fast_sql", "fast_label", indexed=True)
+                print("Eliminando índices de laboratorio para medir el baseline...")
+                drop_lab_indexes(conn)
+                indexes_need_restore = True
+                indexes_after = indexes_before
+                indexes_before = list_indexes(conn)
+                measure_phase("slow", "slow_sql", "slow_label", indexed=False)
+                print("Restaurando queries/02_create_indexes.sql...")
+                apply_lab_indexes(conn)
+                indexes_need_restore = False
+            else:
+                measure_phase("slow", "slow_sql", "slow_label", indexed=False)
+                print("Aplicando queries/02_create_indexes.sql...")
+                apply_lab_indexes(conn)
+                indexes_need_restore = False
+                indexes_after = list_indexes(conn)
+                print(f"Índices registrados tras CREATE INDEX: {len(indexes_after)}")
+                measure_phase("fast", "fast_sql", "fast_label", indexed=True)
 
             for pair in pairs:
-                print(f"  Midiendo {pair['fast_label']} (con índices)...")
-                for _ in range(warmup):
-                    fetch_all(conn, pair["fast_sql"])
-                times = []
-                rows = []
-                for _ in range(runs):
-                    started = time.perf_counter()
-                    rows = fetch_all(conn, pair["fast_sql"])
-                    times.append((time.perf_counter() - started) * 1000)
-                fast_explain = explain_buffers(conn, pair["fast_sql"]) if capture_explain else None
                 slow_info = measured_slow[pair["id"]]
-                equivalence = compare_query_results(slow_info["rows"], rows)
+                fast_info = measured_fast[pair["id"]]
+                equivalence = compare_query_results(slow_info["rows"], fast_info["rows"])
                 result = {
                     "id": pair["id"],
                     "description": pair["description"],
                     "slow_label": pair["slow_label"],
                     "fast_label": pair["fast_label"],
                     "slow_stats": slow_info["stats"],
-                    "fast_stats": summarize_times(times),
+                    "fast_stats": fast_info["stats"],
                     "equivalence": equivalence,
                 }
                 if capture_explain:
                     result["slow_explain"] = slow_info["explain"]
-                    result["fast_explain"] = fast_explain
+                    result["fast_explain"] = fast_info["explain"]
                 results.append(result)
                 status = "OK" if equivalence["equal"] else f"DIFF: {equivalence['detail']}"
-                print(
-                    f"     → median: {result['fast_stats']['median']} ms | "
-                    f"equivalencia: {status}"
-                )
+                print(f"  {pair['id']} equivalencia: {status}")
         else:
             for pair in pairs:
                 print(f"  Midiendo par {pair['id']}...")
@@ -563,6 +596,12 @@ def run_benchmarks(
             indexes_after = indexes_before
     finally:
         if conn is not None:
+            try:
+                if indexes_need_restore:
+                    print("Restaurando índices de laboratorio tras un fallo...")
+                    apply_lab_indexes(conn)
+            except Exception as restore_error:
+                print(f"No se pudieron restaurar los índices: {restore_error}")
             conn.close()
 
     return results, indexes_before, indexes_after

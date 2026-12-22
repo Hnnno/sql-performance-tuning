@@ -52,6 +52,8 @@ def test_seed_coherence(conn):
                     AND shipped_at IS NOT NULL
                     AND delivered_at < shipped_at
                )
+               OR (shipped_at IS NOT NULL AND shipped_at > NOW())
+               OR (delivered_at IS NOT NULL AND delivered_at > NOW())
             """
         )
         assert cur.fetchone()[0] == 0

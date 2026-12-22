@@ -153,6 +153,20 @@ def test_execution_order_alternate_and_fixed():
     assert benchmark.execution_order("alternate", 1) == ("fast", "slow")
 
 
+def test_reported_execution_order_for_managed_indexes():
+    assert benchmark.reported_execution_order("alternate", False) == "alternate"
+    assert benchmark.reported_execution_order("alternate", True) == "slow-first"
+    assert benchmark.reported_execution_order("slow-first", True) == "slow-first"
+    assert benchmark.reported_execution_order("fast-first", True) == "fast-first"
+    report = benchmark.generate_markdown_report(
+        [],
+        runs=1,
+        order="alternate",
+        manage_indexes=True,
+    )
+    assert "**Orden de ejecución:** slow-first" in report
+
+
 def test_split_sql_statements_skips_comments():
     sql = """
     -- comentario
