@@ -25,7 +25,7 @@ ANALYZE tmp_recent_orders;
 EXPLAIN (ANALYZE, BUFFERS, FORMAT TEXT)
 SELECT
     order_month,
-    COUNT(DISTINCT order_id)    AS total_orders,
+    COUNT(order_id)             AS total_orders,
     COUNT(DISTINCT customer_id) AS unique_customers,
     ROUND(SUM(total_amount), 2) AS revenue,
     ROUND(AVG(total_amount), 2) AS avg_order_value
@@ -46,6 +46,8 @@ JOIN customers c ON c.customer_id = t.customer_id
 GROUP BY c.customer_id, c.full_name, c.country
 ORDER BY total_spent DESC
 LIMIT 20;
+
+DROP TABLE IF EXISTS tmp_recent_orders;
 
 
 -- Ejemplo 2: CTE estándar vs MATERIALIZED
@@ -128,7 +130,13 @@ FROM tmp_customer_history h
 JOIN customers c            ON c.customer_id = h.customer_id
 LEFT JOIN tmp_recent_activity r ON r.customer_id = h.customer_id
 WHERE h.historical_orders >= 3
-ORDER BY churn_status, h.historical_avg_value DESC
+ORDER BY
+    CASE
+        WHEN r.customer_id IS NULL                      THEN 1
+        WHEN r.recent_orders < h.historical_orders / 4  THEN 2
+        ELSE                                                 3
+    END,
+    h.historical_avg_value DESC
 LIMIT 100;
 
 DROP TABLE IF EXISTS tmp_customer_history;

@@ -16,11 +16,13 @@ se desbordan a disco.
 **Índices estratégicos**
 Cada índice está justificado: por qué esa columna, por qué ese tipo (B-Tree vs GIN),
 por qué parcial en lugar de completo, y cómo cambia el plan antes y después.
+`queries/02_create_indexes.sql` crea **8 índices** (más la extensión `pg_trgm`).
 
 **Refactorización de queries costosas**
 Subconsultas correlacionadas reescritas como JOINs. Tres pasadas separadas sobre la
 misma tabla colapsadas en un solo CTE. NOT IN reemplazado con LEFT JOIN para evitar
-bugs silenciosos con NULLs. Window functions con RANK() cambiadas por DISTINCT ON.
+bugs silenciosos con NULLs. Window functions con RANK() cambiadas por DISTINCT ON,
+manteniendo el mismo top 200 global.
 
 **Tablas temporales y CTEs**
 Para queries de reporte en múltiples pasos, materializar un resultado intermedio una
@@ -34,13 +36,21 @@ db-optimization-lab/
 ├── schema/          SQL para crear las tablas y generar ~4M filas de datos de prueba
 ├── queries/         Queries lentas, índices y versiones optimizadas
 ├── analysis/        Notas sobre el baseline, resultados y lecciones aprendidas
-└── scripts/         Script de benchmarking en Python para medir tiempos antes/después
+├── scripts/         Script de benchmarking en Python para medir tiempos antes/después
+├── tests/           Tests de parseo, equivalencia y formateo del reporte
+└── requirements.txt Dependencias de Python con versiones fijadas
 ```
 
 
 ## Cómo ejecutarlo
 
-Se necesita PostgreSQL 15 o superior. Crear la base de datos y cargar el schema:
+Se necesita PostgreSQL 15 o superior y Python 3.10+. Instalar dependencias:
+
+```bash
+pip install -r requirements.txt
+```
+
+Crear la base de datos y cargar el schema:
 
 ```bash
 psql -U postgres -c "CREATE DATABASE ecommerce_lab;"
@@ -49,15 +59,20 @@ psql -U postgres -d ecommerce_lab -f schema/02_seed_data.sql
 psql -U postgres -d ecommerce_lab -f schema/03_verify.sql
 ```
 
-O usar el script de setup que hace todo en orden:
+O usar el script de setup, que resuelve las rutas respecto de su propio directorio,
+pide confirmación antes de `DROP DATABASE` y acepta `--force` para omitirla:
 
 ```bash
-chmod +x setup.sh
 ./setup.sh
+./setup.sh --force
 ```
 
-El seed genera alrededor de 4,35 millones de filas y tarda entre 2 y 3 minutos.
-Después de eso, ejecutar las queries lentas para establecer el baseline:
+`schema/01_tables.sql` intenta crear `pg_stat_statements`. Si la extensión no está en
+`shared_preload_libraries`, el setup informa el aviso y continúa.
+
+El seed usa `setseed(0.42)` para ser reproducible, tarda entre 2 y 3 minutos y deja
+`status`, `created_at`, `shipped_at`, `delivered_at` y `total_amount` coherentes con
+`order_items`. Después de eso, ejecutar las queries lentas para establecer el baseline:
 
 ```bash
 psql -U postgres -d ecommerce_lab -f queries/01_slow_queries.sql
@@ -70,12 +85,20 @@ psql -U postgres -d ecommerce_lab -f queries/02_create_indexes.sql
 psql -U postgres -d ecommerce_lab -f queries/03_optimized_queries.sql
 ```
 
-Para hacer el benchmark automáticamente:
+Para hacer el benchmark automáticamente, midiendo las queries lentas sin índices y
+las optimizadas después de aplicar `02_create_indexes.sql`:
 
 ```bash
-pip install psycopg2-binary
-python scripts/benchmark.py --runs 5
+python scripts/benchmark.py --runs 5 --manage-indexes --explain
 ```
+
+El script descarta una corrida de warmup, registra los índices de `pg_indexes` en el
+reporte y verifica que cada par lento/optimizado devuelva el mismo resultado.
+Sin `--manage-indexes` mide el estado actual de la base y usa `--order` (`alternate`
+por defecto). Con `--manage-indexes` mide en dos fases: por defecto primero las
+lentas sin índices y después las optimizadas con índices. `--order fast-first`
+invierte esas fases. Si la corrida se interrumpe después de borrar los índices,
+el script intenta restaurarlos.
 
 Genera un reporte en `analysis/02_results_summary.md` con los tiempos medianos
 y el porcentaje de mejora por par de queries.
@@ -99,7 +122,7 @@ Conteo de filas después del seed:
 
 ## Resultados
 
-Se completan acá después de correr el benchmark en el Día 6.
+Se completan acá después de correr el benchmark.
 El objetivo es al menos 80% de mejora en las queries principales.
 
 

@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  lint-test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: db-optimization-lab
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: ecommerce_lab
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      PG_HOST: localhost
+      PG_PORT: "5432"
+      PG_DB: ecommerce_lab
+      PG_USER: postgres
+      PG_PASSWORD: postgres
+      PGPASSWORD: postgres
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Ruff
+        run: ruff check scripts tests
+
+      - name: Unit tests
+        run: pytest -q tests/test_benchmark.py
+
+      - name: Load schema and small seed
+        run: |
+          psql -h localhost -U postgres -d ecommerce_lab -v ON_ERROR_STOP=1 -f schema/01_tables.sql
+          psql -h localhost -U postgres -d ecommerce_lab -v ON_ERROR_STOP=1 \
+            -v n_categories=20 \
+            -v n_customers=300 \
+            -v n_products=120 \
+            -v n_orders=800 \
+            -v n_order_items=2400 \
+            -v n_reviews=2000 \
+            -f schema/02_seed_data.sql
+          psql -h localhost -U postgres -d ecommerce_lab -v ON_ERROR_STOP=1 -f schema/03_verify.sql
+          psql -h localhost -U postgres -d ecommerce_lab -v ON_ERROR_STOP=1 -f queries/02_create_indexes.sql
+
+      - name: Equivalence tests
+        run: pytest -q tests/test_query_equivalence.py
