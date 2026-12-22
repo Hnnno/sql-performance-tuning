@@ -78,6 +78,44 @@ def test_seed_coherence(conn):
         assert cur.fetchone()[0] == 0
 
 
+def test_apply_lab_indexes_replaces_invalid_index(conn):
+    with conn.cursor() as cur:
+        cur.execute("DROP INDEX IF EXISTS idx_orders_created_at")
+        try:
+            cur.execute(
+                "CREATE UNIQUE INDEX CONCURRENTLY idx_orders_created_at ON orders (status)"
+            )
+        except Exception:
+            conn.rollback()
+            conn.autocommit = True
+        cur.execute(
+            """
+            SELECT indisvalid
+            FROM pg_index i
+            JOIN pg_class c ON c.oid = i.indexrelid
+            WHERE c.relname = 'idx_orders_created_at'
+            """
+        )
+        row = cur.fetchone()
+        assert row is not None
+        assert row[0] is False
+
+    benchmark.apply_lab_indexes(conn)
+
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT i.indisvalid, pg_get_indexdef(c.oid)
+            FROM pg_index i
+            JOIN pg_class c ON c.oid = i.indexrelid
+            WHERE c.relname = 'idx_orders_created_at'
+            """
+        )
+        valid, indexdef = cur.fetchone()
+        assert valid is True
+        assert "UNIQUE" not in indexdef
+
+
 def test_six_slow_and_optimized_queries_are_equivalent(conn):
     pairs = benchmark.load_query_pairs()
     assert len(pairs) == 6

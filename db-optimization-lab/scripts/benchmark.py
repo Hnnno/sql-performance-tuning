@@ -350,7 +350,26 @@ def drop_lab_indexes(conn) -> None:
             cur.execute(f"DROP INDEX CONCURRENTLY IF EXISTS {index_name}")
 
 
+def drop_invalid_lab_indexes(conn) -> None:
+    """Elimina índices de laboratorio inválidos que IF NOT EXISTS no reemplaza."""
+    sql = """
+        SELECT idx.relname
+        FROM pg_index i
+        JOIN pg_class idx ON idx.oid = i.indexrelid
+        JOIN pg_namespace n ON n.oid = idx.relnamespace
+        WHERE n.nspname = 'public'
+          AND NOT i.indisvalid
+          AND idx.relname = ANY(%s)
+    """
+    with conn.cursor() as cur:
+        cur.execute(sql, (list(LAB_INDEXES),))
+        invalid = [row[0] for row in cur.fetchall()]
+        for index_name in invalid:
+            cur.execute(f"DROP INDEX CONCURRENTLY IF EXISTS {index_name}")
+
+
 def apply_lab_indexes(conn, sql_path: Path = INDEXES_SQL_PATH) -> None:
+    drop_invalid_lab_indexes(conn)
     statements = split_sql_statements(sql_path.read_text(encoding="utf-8"))
     with conn.cursor() as cur:
         for statement in statements:
